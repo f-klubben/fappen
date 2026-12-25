@@ -26,11 +26,22 @@ export const get_member_info = (user_id: number): Promise<any> =>
         .then(res => promise_cond(res.status === 200, res, res))
         .then(res => res.json());
 
+export interface MemberOTP {
+    otp: string;
+    created_at: string;
+    expires_at: string;
+}
+
 export const get_member_balance = (user_id: number): Promise<number> =>
     api_fetch(`${base_api_url}/member/balance?member_id=${user_id}`)
         .then(res => promise_cond(res.status === 200, res, res))
         .then(res => res.json())
         .then(value => value['balance']);
+
+export const get_member_otp = (): Promise<MemberOTP> =>
+    api_fetch(`${base_api_url}/member/otp`)
+        .then(res => promise_cond(res.status === 200, res, res))
+        .then(res => res.json());
 
 export const get_active_products = (room_id: number): Promise<ActiveProductList> =>
     api_fetch(`${base_api_url}/products/active_products?room_id=${room_id}`)

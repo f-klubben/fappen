@@ -48,6 +48,8 @@ export const get_member_info = (user_id: number): Promise<any> =>
         })
         .else_then_promise(() => Promise.reject("Unable to get user info."))
 
+export const get_member_otp = (): Promise<null> => Promise.resolve(null);
+
 export const get_member_balance = (user_id: number): Promise<number> =>
     py.run(`
     if user_mgr.user.user_id != ${user_id}:
