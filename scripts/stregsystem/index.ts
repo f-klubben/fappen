@@ -555,6 +555,7 @@ class FaMemberOtp extends HTMLElement {
     valid: HTMLSpanElement;
     otp: string | null = null;
     expires_at: number | null = null;
+    logged_in = true;
     revealed = false;
 
     constructor() {
@@ -567,6 +568,7 @@ class FaMemberOtp extends HTMLElement {
         this.code.className = 'code';
         this.valid = text('', 'span');
         this.valid.className = 'valid';
+        this.valid.hidden = true;
         button.append(text('F-code', 'span'), this.code, this.valid);
         button.addEventListener('click', () => void this.toggle());
         this.append(button);
@@ -577,9 +579,17 @@ class FaMemberOtp extends HTMLElement {
     }
 
     render() {
+        this.valid.hidden = true;
+
+        if (!this.logged_in) {
+            this.code.textContent = 'not logged in';
+            this.valid.textContent = 'Login on Stregsystem page';
+            this.valid.hidden = false;
+            return;
+        }
+
         if (this.otp == null || this.expires_at == null) {
             this.code.textContent = 'not available';
-            this.valid.hidden = true;
             return;
         }
 
@@ -599,10 +609,25 @@ class FaMemberOtp extends HTMLElement {
             return;
         }
         this.revealed = await this.refresh();
+        if (!this.logged_in) {
+            window.location.href = '/stregsystem.html';
+            return;
+        }
         this.render();
     }
 
     async refresh(): Promise<boolean> {
+        const profile = await AppDatabase.instance.settings.get(AppDatabase.active_profile_key);
+        const token = await AppDatabase.instance.settings.get(AppDatabase.access_token_key);
+        this.logged_in = profile != null || token != null;
+
+        if (!this.logged_in) {
+            this.otp = null;
+            this.expires_at = null;
+            this.revealed = false;
+            return false;
+        }
+
         try {
             const otp = await backend.get_member_otp();
             this.otp = otp?.otp ?? null;
