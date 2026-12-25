@@ -25,6 +25,6 @@ an unlisted one fails with `Mismatching redirect URI.`
 
 `config.ts` reads `FA_OIDC_ISSUER`, `FA_OIDC_CLIENT_ID` and `FA_OIDC_SCOPE`,
 defaulting to `http://127.0.0.1:8000`, `fappen` and
-`openid profile member:id member:balance member:active member:name`. The scope
+`openid profile member:id member:balance member:active member:name otp`. The scope
 must include `openid profile`, otherwise the ID token carries no `username`
-claim.
+claim. The `otp` scope is required to display the member's current F-code.
