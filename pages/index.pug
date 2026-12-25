@@ -1,8 +1,12 @@
 extends ../components/base_layout
 include ../components/service_menu
 
+block head
+    link(rel="stylesheet" href="../styles/index.scss")
+
 block content
     +vspace("25px")
     img.big-logo(src="/media/flogo.svg" height="200")
     +vspace("25px")
     +menu(navigation, "")
+    fa-member-otp

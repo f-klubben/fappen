@@ -86,6 +86,11 @@ export interface Backend {
     get_member_balance(user_id: number): Promise<number>;
 
     /**
+     * Get the member's current, unexpired OTP code.
+     */
+    get_member_otp(): Promise<api_backend.MemberOTP | null>;
+
+    /**
      * Get a list of products that are active within a given room.
      * @param room_id
      */
@@ -542,6 +547,78 @@ class FaStregCartDialog extends HTMLElement {
 }
 
 /**
+ * HTML element used to display the member's current OTP code.
+ * Defines the custom element `<fa-member-otp>`.
+ */
+class FaMemberOtp extends HTMLElement {
+    code: HTMLSpanElement;
+    valid: HTMLSpanElement;
+    otp: string | null = null;
+    expires_at: number | null = null;
+    revealed = false;
+
+    constructor() {
+        super();
+
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.classList.add('border-inner');
+        this.code = text('show', 'span');
+        this.code.className = 'code';
+        this.valid = text('', 'span');
+        this.valid.className = 'valid';
+        button.append(text('F-code', 'span'), this.code, this.valid);
+        button.addEventListener('click', () => void this.toggle());
+        this.append(button);
+    }
+
+    connectedCallback() {
+        void this.refresh().then(() => this.render());
+    }
+
+    render() {
+        if (this.otp == null || this.expires_at == null) {
+            this.code.textContent = 'not available';
+            this.valid.hidden = true;
+            return;
+        }
+
+        this.code.textContent = this.revealed ? `F${this.otp}` : 'show';
+        this.valid.textContent = `Valid until ${new Date(this.expires_at).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        })}`;
+        this.valid.hidden = false;
+    }
+
+    async toggle() {
+        if (this.revealed) {
+            this.revealed = false;
+            this.render();
+            return;
+        }
+        this.revealed = await this.refresh();
+        this.render();
+    }
+
+    async refresh(): Promise<boolean> {
+        try {
+            const otp = await backend.get_member_otp();
+            this.otp = otp?.otp ?? null;
+            this.expires_at = otp == null ? null : Date.parse(otp.expires_at);
+        } catch (_) {
+            this.otp = null;
+        }
+        if (this.otp == null) {
+            this.revealed = false;
+            this.expires_at = null;
+        }
+        return this.otp != null;
+    }
+}
+
+/**
  * HTML element used to display profile information in the header.
  * Defines the custom element `<fa-profile-widget>`.
  */
@@ -743,6 +820,7 @@ export const init = async () => {
     customElements.define("fa-streg-product", FaStregProduct);
     customElements.define("fa-streg-cart", FaStregCart);
     customElements.define("fa-streg-cart-dialog", FaStregCartDialog);
+    customElements.define("fa-member-otp", FaMemberOtp);
     customElements.define("fa-stregsystem", FaStregsystem);
     customElements.define("fa-profile-widget", FaProfileWidget);
 
