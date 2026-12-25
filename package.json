@@ -45,6 +45,9 @@
     "pyodide": "^0.21.3",
     "tar": "^6.1.12"
   },
+  "overrides": {
+    "@lezer/lr": "1.4.10"
+  },
   "alias": {
     "sts.py": "/extern/stregsystem-cli/main.py",
     "sts-py": "/extern/stregsystem-cli/dist/sts-0.0.3-py3-none-any.whl",
