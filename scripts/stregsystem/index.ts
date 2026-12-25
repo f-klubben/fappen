@@ -15,7 +15,9 @@ import {
     pointer_events,
     reduce_sum, text, void_promise,
 } from "../util/common";
-import {AppDatabase} from "../database";
+import {AppDatabase, StoredToken} from "../database";
+import {bind_sso_buttons, revoke_token} from "../ffo-button";
+import sso_buttons from 'bundle-text:../../components/ffo-button.pug';
 
 export interface UserProfile {
     username: string,
@@ -84,6 +86,11 @@ export interface Backend {
     get_member_balance(user_id: number): Promise<number>;
 
     /**
+     * Get the member's current, unexpired OTP code.
+     */
+    get_member_otp(): Promise<api_backend.MemberOTP | null>;
+
+    /**
      * Get a list of products that are active within a given room.
      * @param room_id
      */
@@ -122,7 +129,7 @@ export enum AccessStatus {
 export const check_access = (): Promise<AccessStatus> =>
     fetch(`${base_api_url}/../${default_room}`)
         .if(res => res.status === 200, AccessStatus.StregsystemAvailable)
-        .then_if_async(state => fetch(`${base_api_url}/products/active_products?room_id=${default_room}`)
+        .then_if_async(state => api_backend.api_fetch(`${base_api_url}/products/active_products?room_id=${default_room}`)
             .if(res => res.status === 200, AccessStatus.ApiAvailable)
             .else_use(state))
         .else_promise(AccessStatus.StregsystemUnavailable)
@@ -144,6 +151,22 @@ export const fetch_profile = async (username: string): Promise<UserProfile> => {
         username, id: user_id,
         name, active, balance,
     };
+};
+
+export const logout = async (): Promise<void> => {
+    const token: StoredToken = await AppDatabase.instance.settings
+        .get(AppDatabase.access_token_key);
+
+    await AppDatabase.instance.settings.delete(AppDatabase.active_profile_key);
+    await AppDatabase.instance.settings.delete(AppDatabase.access_token_key);
+
+    const tokens = [token?.value, token?.refresh_token]
+        .filter((value): value is string => value != null);
+
+    await Promise.all(tokens.map(value => revoke_token(value)))
+        .catch(err => console.warn("Token revocation failed", err));
+
+    window.location.reload();
 };
 
 /*
@@ -524,6 +547,103 @@ class FaStregCartDialog extends HTMLElement {
 }
 
 /**
+ * HTML element used to display the member's current OTP code.
+ * Defines the custom element `<fa-member-otp>`.
+ */
+class FaMemberOtp extends HTMLElement {
+    code: HTMLSpanElement;
+    valid: HTMLSpanElement;
+    otp: string | null = null;
+    expires_at: number | null = null;
+    logged_in = true;
+    revealed = false;
+
+    constructor() {
+        super();
+
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.classList.add('border-inner');
+        this.code = text('show', 'span');
+        this.code.className = 'code';
+        this.valid = text('', 'span');
+        this.valid.className = 'valid';
+        this.valid.hidden = true;
+        button.append(text('F-code', 'span'), this.code, this.valid);
+        button.addEventListener('click', () => void this.toggle());
+        this.append(button);
+    }
+
+    connectedCallback() {
+        void this.refresh().then(() => this.render());
+    }
+
+    render() {
+        this.valid.hidden = true;
+
+        if (!this.logged_in) {
+            this.code.textContent = 'not logged in';
+            this.valid.textContent = 'Login on Stregsystem page';
+            this.valid.hidden = false;
+            return;
+        }
+
+        if (this.otp == null || this.expires_at == null) {
+            this.code.textContent = 'not available';
+            return;
+        }
+
+        this.code.textContent = this.revealed ? `F${this.otp}` : 'show';
+        this.valid.textContent = `Valid until ${new Date(this.expires_at).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        })}`;
+        this.valid.hidden = false;
+    }
+
+    async toggle() {
+        if (this.revealed) {
+            this.revealed = false;
+            this.render();
+            return;
+        }
+        this.revealed = await this.refresh();
+        if (!this.logged_in) {
+            window.location.href = '/stregsystem.html';
+            return;
+        }
+        this.render();
+    }
+
+    async refresh(): Promise<boolean> {
+        const profile = await AppDatabase.instance.settings.get(AppDatabase.active_profile_key);
+        const token = await AppDatabase.instance.settings.get(AppDatabase.access_token_key);
+        this.logged_in = profile != null || token != null;
+
+        if (!this.logged_in) {
+            this.otp = null;
+            this.expires_at = null;
+            this.revealed = false;
+            return false;
+        }
+
+        try {
+            const otp = await backend.get_member_otp();
+            this.otp = otp?.otp ?? null;
+            this.expires_at = otp == null ? null : Date.parse(otp.expires_at);
+        } catch (_) {
+            this.otp = null;
+        }
+        if (this.otp == null) {
+            this.revealed = false;
+            this.expires_at = null;
+        }
+        return this.otp != null;
+    }
+}
+
+/**
  * HTML element used to display profile information in the header.
  * Defines the custom element `<fa-profile-widget>`.
  */
@@ -546,7 +666,7 @@ class FaProfileWidget extends HTMLElement {
             this.balance,
         );
         pointer_events(this, {
-            hold: [800, this.logout.bind(this)],
+            hold: [800, () => void logout()],
         });
 
         window.addEventListener('focus', () => {
@@ -563,11 +683,6 @@ class FaProfileWidget extends HTMLElement {
         this.balance.textContent = format_stregdollar(profile.balance);
 
         setTimeout(() => this.balance_update_job(), 10000);
-    }
-
-    async logout() {
-        await AppDatabase.instance.settings.delete("profile.active");
-        window.location.reload()
     }
 
     on_balance_change(change: BalanceChange) {
@@ -665,15 +780,37 @@ class FaStregsystem extends HTMLElement {
     }
 
     render_profile_prompt() {
-        const prompt_msg = 'In order to use stregsystemet you must first select the account that you will be using.';
+        const prompt_msg = 'Log in with your F-klub account to use stregsystemet.';
         this.classList.add('profile-prompt');
-        this.innerText = prompt_msg;
+        this.innerHTML = `${prompt_msg}${sso_buttons}`;
+        bind_sso_buttons(this);
+
+        const legacy_note = document.createElement('p');
+        legacy_note.innerText = 'Only works on the AAU network/VPN.';
 
         const name_input = document.createElement('input');
         name_input.placeholder = 'Username';
 
         const submit_button = document.createElement('button');
         submit_button.innerText = 'Submit';
+
+        const legacy_toggle = document.createElement('button');
+        legacy_toggle.className = 'legacy-login';
+        legacy_toggle.innerText = 'Legacy login';
+
+        const legacy_controls = [legacy_note, name_input, submit_button];
+        legacy_controls.forEach(control => {
+            control.hidden = true;
+        });
+
+        this.append(legacy_toggle, legacy_note, name_input, submit_button);
+
+        legacy_toggle.addEventListener('click', () => {
+            legacy_toggle.hidden = true;
+            legacy_controls.forEach(control => {
+                control.hidden = false;
+            });
+        });
 
         submit_button.addEventListener('click', void_promise(async () => {
             if (name_input.value.length === 0)
@@ -695,10 +832,8 @@ class FaStregsystem extends HTMLElement {
             }
 
             this.style.display = '';
-
         }));
 
-        this.append(name_input, submit_button);
         disable_loading_indicator();
     }
 
@@ -710,6 +845,7 @@ export const init = async () => {
     customElements.define("fa-streg-product", FaStregProduct);
     customElements.define("fa-streg-cart", FaStregCart);
     customElements.define("fa-streg-cart-dialog", FaStregCartDialog);
+    customElements.define("fa-member-otp", FaMemberOtp);
     customElements.define("fa-stregsystem", FaStregsystem);
     customElements.define("fa-profile-widget", FaProfileWidget);
 
